@@ -1,12 +1,15 @@
 import argparse
 import os
-
+import sys
+from config import MAX_ITERS
 from dotenv import load_dotenv
 from google import genai
 from google.genai import types
 
+
 from prompts import system_prompt
-from call_function import availiable_functions
+from call_function import available_functions, call_function
+
 
 def main():
     parser = argparse.ArgumentParser(description="AI Code Assistant")
@@ -24,7 +27,14 @@ def main():
     if args.verbose:
         print(f"User prompt: {args.user_prompt}\n")
 
-    generate_content(client, messages, args.verbose)
+    for _ in range(MAX_ITERS):
+        final_text = generate_content(client, messages, args.verbose)
+        if final_text:
+            print("Final response:")
+            print(final_text)
+            return
+    print("Maximum iterations reached")
+    sys.exit(1)
 
 
 def generate_content(client, messages, verbose):
@@ -34,23 +44,38 @@ def generate_content(client, messages, verbose):
         config=types.GenerateContentConfig(
             system_instruction=system_prompt,
             temperature=0,
-            tools=[availiable_functions]),
+            tools=[available_functions]),
     )
     if not response.usage_metadata:
         raise RuntimeError("Gemini API response appears to be malformed")
-
+    
+    if response.candidates:
+        for candidate in response.candidates:
+            messages.append(candidate.content)
     if verbose:
         print("Prompt tokens:", response.usage_metadata.prompt_token_count)
         print("Response tokens:", response.usage_metadata.candidates_token_count)
-    print("Response:")
     
-    function_calls = response.function_calls
     if not response.function_calls:
-        print("Response:")
-        print(response.text)
-        return
+        return response.text
+        
+    
+    function_responses = []    
     for function_call in response.function_calls:
-        print(f"Calling function: {function_call.name}({function_call.args})")
+        #print(f"Calling function: {function_call.name}({function_call.args})")
+        result = call_function(function_call,verbose)
+        if (
+            not result.parts
+            or not result.parts[0].function_response
+            or not result.parts[0].function_response.response
+        ):
+            raise RuntimeError(f"Empty function response for {function_call.name}")
+        function_responses.append(result.parts[0])
+        
+    messages.append(types.Content(role="user", parts=function_responses))
+    return None
+    
+
 
 if __name__ == "__main__":
     main()
